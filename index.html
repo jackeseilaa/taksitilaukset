@@ -72,7 +72,7 @@
     <p id="auth-error" style="color:#ff4444;min-height:20px;margin:0;font-size:13px;"></p>
 </div>
 <div id="app-root" style="display:none;">
-<div class="v-tag">V38.53 | Päivitetty: 30.11.2026</div>
+<div class="v-tag">V38.54 | Päivitetty: 30.11.2026</div>
 <h1>KULJETUSKIRJA</h1>
 <div class="edit-mode-indicator" id="editModeIndicator">✎ MUOKKAA-TILA AKTIIVINEN</div>
 <textarea id="msgInput" placeholder="LIITÄ VIESTI TÄHÄN..." oninput="parseMessage()"></textarea>
@@ -554,7 +554,7 @@
   try {
    vrSetInfo("Tallennetaan taulukkoon…");
    const fields = {}; document.querySelectorAll('#vrFormGrid input').forEach(i => { fields[i.dataset.k] = i.value.trim(); });
-   const res = await scriptCall({ action: "shiftReportCommit", id: vrPending.id, ocr: vrPending.ocr, fields: fields });
+   const res = await scriptCall({ action: "shiftReportCommit", id: vrPending.id, ocr: vrPending.ocr, fields: fields }, 90000);
    if (!res || !res.ok) throw new Error((res && res.error) || "ei yhteyttä");
    const s = res.summary || {};
    const ok = /^OK/.test(res.check || '');
@@ -583,9 +583,10 @@
  c = vrCrop(c);
  if (document.getElementById('vrEnh').checked) vrEnhance(c);
  const b64 = c.toDataURL("image/jpeg", 0.92).split(",")[1];
- const res = await scriptCall({ action: "shiftReport", name: "vuororaportti.jpg", b64: b64, preview: true });
+ const res = await scriptCall({ action: "shiftReport", name: "vuororaportti.jpg", b64: b64, preview: true }, 90000);
  if (!res || !res.ok) throw new Error((res && res.error) || "ei yhteyttä");
  if (res.preview) { vrShowForm(res); btn.disabled = false; return; }
+ if (!res.summary) throw new Error("palvelin vastasi odottamattomasti (ei esikatselua eikä tietoja), raporttia ei tallennettu. Yritä uudelleen");
  const s = res.summary || {};
  const head = "Vuoro " + (s.shift || "?") + (s.date ? " (" + s.date + ")" : "") + ", auto " + (s.car || "?") + ": " + (s.km !== "" && s.km !== undefined ? s.km + " km" : "? km") + ", " + (s.rides !== "" && s.rides !== undefined ? s.rides : "?") + " ajoa, brutto " + (s.gross !== "" && s.gross !== undefined ? s.gross + " €" : "?");
  const ok = res.check === "OK";
@@ -601,10 +602,15 @@
  let pendingReceipt = null; // { blob, b64, dataUrl }
  let existingReceipt = null; // { id, url, name } (muokattavan kyydin kuitti)
  const receiptBlobCache = {}; // receiptId -> Blob (jakoa varten)
- async function scriptCall(payload) {
+ async function scriptCall(payload, timeoutMs) {
  const idToken = await auth.currentUser.getIdToken();
- const r = await fetch(SHEET_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(Object.assign({ idToken: idToken }, payload)) });
+ const ac = timeoutMs ? new AbortController() : null;
+ const tm = ac ? setTimeout(() => ac.abort(), timeoutMs) : null;
+ try {
+ const r = await fetch(SHEET_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(Object.assign({ idToken: idToken }, payload)), signal: ac ? ac.signal : undefined });
  return await r.json();
+ } catch (e) { if (e && e.name === "AbortError") throw new Error("palvelin ei vastannut ajoissa (" + Math.round(timeoutMs / 1000) + " s)"); throw e; }
+ finally { if (tm) clearTimeout(tm); }
  }
  function setReceiptInfo(t) { const el = document.getElementById('receiptInfo'); if (el) el.textContent = t || ""; }
  function receiptFileName(d) {
