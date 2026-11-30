@@ -72,7 +72,7 @@
     <p id="auth-error" style="color:#ff4444;min-height:20px;margin:0;font-size:13px;"></p>
 </div>
 <div id="app-root" style="display:none;">
-<div class="v-tag">V38.54 | Päivitetty: 30.11.2026</div>
+<div class="v-tag">V38.55 | Päivitetty: 30.11.2026</div>
 <h1>KULJETUSKIRJA</h1>
 <div class="edit-mode-indicator" id="editModeIndicator">✎ MUOKKAA-TILA AKTIIVINEN</div>
 <textarea id="msgInput" placeholder="LIITÄ VIESTI TÄHÄN..." oninput="parseMessage()"></textarea>
@@ -1920,14 +1920,22 @@ document.getElementById('btnLogin')?.addEventListener('click', async () => {
  const fs = 10;
  let shiftBrutto = {};
  let shiftKm = {};
- {
+ let kmFailed = '';
+ for (let att = 0; att < 2; att++) {
+ const ac = new AbortController(); const tmo = setTimeout(() => ac.abort(), 30000);
  try {
  const iso = shiftIso(d);
  const idToken = await auth.currentUser.getIdToken();
- const resp = await fetch(SHEET_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'shifts', idToken: idToken, from: iso, to: iso }) });
+ const resp = await fetch(SHEET_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'shifts', idToken: idToken, from: iso, to: iso }), signal: ac.signal });
  const jr = await resp.json();
- if (jr && jr.ok && Array.isArray(jr.shifts)) jr.shifts.forEach(x => { const ck = String(x.car || '').trim().toLowerCase(); if (Number(x.brutto)) shiftBrutto[ck] = Number(x.brutto); shiftKm[ck] = { s: x.kmStart || '', e: x.kmEnd || '', k: x.kmDriven || '', st: x.start || '', en: x.end || '' }; });
- } catch (x) { console.error(x); }
+ if (jr && jr.ok && Array.isArray(jr.shifts)) { jr.shifts.forEach(x => { const ck = String(x.car || '').trim().toLowerCase(); if (Number(x.brutto)) shiftBrutto[ck] = Number(x.brutto); shiftKm[ck] = { s: x.kmStart || '', e: x.kmEnd || '', k: x.kmDriven || '', st: x.start || '', en: x.end || '' }; }); kmFailed = ''; clearTimeout(tmo); break; }
+ kmFailed = (jr && jr.error) || 'virheellinen vastaus';
+ } catch (x) { console.error(x); kmFailed = x && x.name === 'AbortError' ? 'ei vastausta 30 s' : (x && x.message) || 'virhe'; }
+ clearTimeout(tmo);
+ }
+ if (kmFailed) {
+ if (save) return fail('Km-tietoja ei saatu haettua taulukosta (' + kmFailed + '). PDF:ää ei tallennettu, jottei aiempi PDF korvaudu ilman km-lukuja.');
+ msg.textContent = '⚠ Km-lukuja ei saatu haettua taulukosta (' + kmFailed + '). Lehdelle ei tule kilometrejä: sulje lehti ja tulosta uudelleen.'; msg.style.display = 'block';
  }
  const kassaOf = (rs) => { const c = String(rs[0].car || '').trim().toLowerCase(); if (!ownSheet && /^\d+$/.test(c)) return shiftBrutto[c] || 0; return rs.reduce((a, r) => a + num(r.price), 0); };
   const isNumCar = (rs) => !ownSheet && /^\d+$/.test(String(rs[0].car || '').trim());
