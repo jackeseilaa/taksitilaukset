@@ -72,7 +72,7 @@
     <p id="auth-error" style="color:#ff4444;min-height:20px;margin:0;font-size:13px;"></p>
 </div>
 <div id="app-root" style="display:none;">
-<div class="v-tag">V38.55 | Päivitetty: 30.11.2026</div>
+<div class="v-tag">V38.56 | Päivitetty: 7.12.2026</div>
 <h1>KULJETUSKIRJA</h1>
 <div class="edit-mode-indicator" id="editModeIndicator">✎ MUOKKAA-TILA AKTIIVINEN</div>
 <textarea id="msgInput" placeholder="LIITÄ VIESTI TÄHÄN..." oninput="parseMessage()"></textarea>
@@ -141,7 +141,7 @@
  <div id="vrInfo" style="margin-top:6px;font-size:0.85rem;color:#aaa;"></div>
  <div id="vrForm" style="display:none;margin-top:8px;">
   <div id="vrFormGrid" style="display:grid;grid-template-columns:1fr 1fr;gap:6px;"></div>
-  <div style="display:flex;gap:8px;margin-top:10px;">
+  <div style="display:flex;gap:8px;margin-top:10px;position:sticky;bottom:0;z-index:5;background:#111;padding:8px 0;border-top:1px solid #444;">
    <button type="button" class="btn-csv" id="btnVRCommit" style="background:#2a4a2a;flex:2;">✔ TALLENNA RIVI SHEETIIN</button>
    <button type="button" class="btn-csv" id="btnVRCancel" style="background:#4a3333;flex:1;">PERU</button>
   </div>
@@ -503,8 +503,21 @@
  }
  const VR_LABELS = [['shift','Vuoro'],['date','Pvm (pp.kk.vvvv)'],['car','Auto'],['start','Alku'],['end','Loppu'],['odoStart','Mittari alussa'],['odoEnd','Mittari lopussa'],['km','Km yht.'],['kmProd','Tuottava km'],['kmUnprod','Tuottamaton km'],['rides','Ajot'],['driveT','Ajoaika'],['waitT','Odotus'],['holdT','Hold'],['otherT','Muu'],['totalT','Yhteensä aika'],['cash','Käteinen €'],['bills','Laskut €'],['cards','Kortit €'],['corp','Toimialakortit €'],['extras','Lisät €'],['pay','Maksu yht. €'],['gross','Brutto €'],['net','Netto €'],['vat','ALV €']];
  let vrPending = null;
+ // V38.56: kesken jäänyt raportti (kuva Drivessä, rivi puuttuu) muistetaan, ja siitä varoitetaan seuraavalla avauksella
+ const VR_PENDING_KEY = 'kk_vr_pending';
+ function vrPendingSave(res) { try { const f = res.fields || {}; localStorage.setItem(VR_PENDING_KEY, JSON.stringify({ ts: Date.now(), date: f.date || '', shift: f.shift || '', car: f.car || '' })); } catch (e) {} }
+ function vrPendingClear() { try { localStorage.removeItem(VR_PENDING_KEY); } catch (e) {} }
+ function vrPendingCheck() {
+  try {
+   const p = JSON.parse(localStorage.getItem(VR_PENDING_KEY) || 'null'); if (!p) return;
+   const when = new Date(p.ts);
+   vrSetInfo('⚠ Vuororaportti jäi tallentamatta taulukkoon' + (p.date ? ' (' + p.date + (p.shift ? ', vuoro ' + p.shift : '') + (p.car ? ', auto ' + p.car : '') + ')' : '') + ', kuvattu ' + when.toLocaleString('fi-FI') + '. Kuva on Drivessä, mutta riviä ei ole. Kuvaa raportti uudelleen ja tallenna.', '#ffb74d');
+  } catch (e) {}
+ }
+ function vrScrollToCommit() { try { document.getElementById('vrForm').scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {} }
  function vrShowForm(res) {
   vrPending = { id: res.id, ocr: res.ocr || '' };
+  vrPendingSave(res);
   const f = res.fields || {};
   document.getElementById('vrFormGrid').innerHTML = VR_LABELS.map(function (l) {
    const v = f[l[0]] === undefined || f[l[0]] === null ? '' : String(f[l[0]]);
@@ -515,7 +528,8 @@
   document.getElementById('btnVRSend').style.display = 'none';
   document.getElementById('btnVRRot').style.display = 'none';
   const ok = res.check === 'OK' || /^OK/.test(res.check || '');
-  vrSetInfo((ok ? '✔ Luku näyttää täsmäävän. ' : '⚠ Epäselvät kentät (oranssi) voi jättää tyhjiksi: rivi tallentuu silti ja voit täydentää ne myöhemmin kuvagalleriasta. ') + (res.check || '') + ' Rivi ei ole vielä taulukossa: paina TALLENNA.', ok ? '#7ddf7d' : '#ffb74d');
+  vrSetInfo((ok ? '✔ Luku näyttää täsmäävän. ' : '⚠ Epäselvät kentät (oranssi) voi jättää tyhjiksi: rivi tallentuu silti ja voit täydentää ne myöhemmin kuvagalleriasta. ') + (res.check || '') + (ok ? '' : ' Rivi ei ole vielä taulukossa: tarkista kentät ja paina alhaalla ✔ TALLENNA RIVI SHEETIIN.'), ok ? '#7ddf7d' : '#ffb74d');
+  if (!ok) vrScrollToCommit();
  }
  function vrResetUi() {
   vrPending = null; vrState = null;
@@ -547,17 +561,21 @@
  else vrSetInfo("Tarkista, että teksti on suorassa (käytä ↻ KÄÄNNÄ) ja paina TALLENNA RAPORTTI." + (vrState.sharp !== null ? " Terävyys " + vrState.sharp.toFixed(2).replace(".", ",") + " ✔" : ""), '#aaa');
  } catch (e) { vrState = null; vrSetInfo("Kuvaa ei voitu avata: " + e.message, '#ff6666'); }
  };
- document.getElementById('btnVRCancel').onclick = () => { vrResetUi(); vrSetInfo("Peruttu. Mitään ei tallennettu."); };
- document.getElementById('btnVRCommit').onclick = async () => {
+ vrPendingCheck();
+ document.getElementById('btnVRCancel').onclick = () => { vrPendingClear(); vrResetUi(); vrSetInfo("Peruttu. Mitään ei tallennettu."); };
+ document.getElementById('btnVRCommit').onclick = () => vrCommit();
+ // V38.56: rivin tallennus omana funktiona, jotta täsmäävä raportti tallentuu automaattisesti ilman toista nappia
+ async function vrCommit(auto) {
   if (!vrPending) return;
   const b = document.getElementById('btnVRCommit'); b.disabled = true;
   try {
-   vrSetInfo("Tallennetaan taulukkoon…");
+   vrSetInfo(auto ? "Luku täsmää, tallennetaan rivi taulukkoon automaattisesti…" : "Tallennetaan taulukkoon…");
    const fields = {}; document.querySelectorAll('#vrFormGrid input').forEach(i => { fields[i.dataset.k] = i.value.trim(); });
    const res = await scriptCall({ action: "shiftReportCommit", id: vrPending.id, ocr: vrPending.ocr, fields: fields }, 90000);
    if (!res || !res.ok) throw new Error((res && res.error) || "ei yhteyttä");
    const s = res.summary || {};
    const ok = /^OK/.test(res.check || '');
+   vrPendingClear();
    vrResetUi();
    let pdfNote = "";
    try {
@@ -569,9 +587,9 @@
     }
    } catch (e) { pdfNote = " (Ajopäiväkirjaa ei tallennettu: " + e.message + ")"; }
    vrSetInfo((ok ? "✔ Tallennettu. " : "⚠ Tallennettu, mutta tarkista taulukosta. ") + "Vuoro " + (s.shift || "?") + (s.date ? " (" + s.date + ")" : "") + ", auto " + (s.car || "?") + ". " + (res.check || "") + (res.replaced ? " (päivitti aiemman rivin)" : "") + pdfNote, ok ? '#7ddf7d' : '#ffb74d');
-  } catch (e) { vrSetInfo("Tallennus epäonnistui: " + e.message + ". Tiedot ovat vielä lomakkeella, yritä uudelleen.", '#ff6666'); }
+  } catch (e) { vrSetInfo("Tallennus epäonnistui: " + e.message + ". Tiedot ovat vielä lomakkeella: paina ✔ TALLENNA RIVI SHEETIIN uudelleen.", '#ff6666'); vrScrollToCommit(); }
   b.disabled = false;
- };
+ }
  document.getElementById('btnVRRot').onclick = () => { if (vrState) { vrState.rot = (vrState.rot + 90) % 360; vrShow(); } };
  document.getElementById('btnVRSend').onclick = async () => {
  if (!vrState) return;
@@ -585,7 +603,11 @@
  const b64 = c.toDataURL("image/jpeg", 0.92).split(",")[1];
  const res = await scriptCall({ action: "shiftReport", name: "vuororaportti.jpg", b64: b64, preview: true }, 90000);
  if (!res || !res.ok) throw new Error((res && res.error) || "ei yhteyttä");
- if (res.preview) { vrShowForm(res); btn.disabled = false; return; }
+ if (res.preview) {
+  vrShowForm(res); btn.disabled = false;
+  if (res.check === 'OK' || /^OK/.test(res.check || '')) await vrCommit(true);
+  return;
+ }
  if (!res.summary) throw new Error("palvelin vastasi odottamattomasti (ei esikatselua eikä tietoja), raporttia ei tallennettu. Yritä uudelleen");
  const s = res.summary || {};
  const head = "Vuoro " + (s.shift || "?") + (s.date ? " (" + s.date + ")" : "") + ", auto " + (s.car || "?") + ": " + (s.km !== "" && s.km !== undefined ? s.km + " km" : "? km") + ", " + (s.rides !== "" && s.rides !== undefined ? s.rides : "?") + " ajoa, brutto " + (s.gross !== "" && s.gross !== undefined ? s.gross + " €" : "?");
