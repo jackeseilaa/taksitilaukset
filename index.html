@@ -72,7 +72,7 @@
     <p id="auth-error" style="color:#ff4444;min-height:20px;margin:0;font-size:13px;"></p>
 </div>
 <div id="app-root" style="display:none;">
-<div class="v-tag">V38.57 | Päivitetty: 9.12.2026</div>
+<div class="v-tag">V38.58 | Päivitetty: 9.12.2026</div>
 <h1>KULJETUSKIRJA</h1>
 <div class="edit-mode-indicator" id="editModeIndicator">✎ MUOKKAA-TILA AKTIIVINEN</div>
 <textarea id="msgInput" placeholder="LIITÄ VIESTI TÄHÄN..." oninput="parseMessage()"></textarea>
@@ -277,19 +277,36 @@
  function loadQueue() { try { return JSON.parse(localStorage.getItem(SYNC_KEY) || "[]"); } catch (e) { return []; } }
  function saveQueue(q) { try { localStorage.setItem(SYNC_KEY, JSON.stringify(q)); } catch (e) {} }
  let syncRunning = false;
+ /* V38.58: jonossa voi olla vanhoja tietoja (toinen laite, offline, aiempi muokkaus). Ennen lähetystä
+    tiedot haetaan aina Firestoren nykytilasta: poistettu ajo lähtee poistona, muokattu ajo uusimmilla tiedoilla.
+    Näin vanha jonoalkio ei palauta poistettua riviä eikä kumoa uudempaa muokkausta taulukossa. */
+ let logsLoaded = false;
+ function sheetOrder(r) { return sheetData(r.voided ? Object.assign({}, r, { price: "0" }) : r); }
+ function freshItem(item) {
+ const id = item && item.order && item.order.id;
+ if (!id || !logsLoaded) return item;
+ const r = currentLogs.find(x => x.id === id);
+ if (!r) return { action: "delete", order: { id: id }, soft: true };
+ if (isFutureRide(r)) return { action: "delete", order: { id: id }, soft: true };
+ return { action: "upsert", order: Object.assign({ id: id }, sheetOrder(r)) };
+ }
+ /* Sama ajo vain kerran jonossa (viimeisin jää), koska lähetettävä tieto haetaan joka tapauksessa nykytilasta */
+ function compactQueue(q) { const seen = {}; const out = []; for (let i = q.length - 1; i >= 0; i--) { const id = q[i] && q[i].order && q[i].order.id; if (id) { if (seen[id]) continue; seen[id] = 1; } out.unshift(q[i]); } return out; }
  async function flushSheetQueue() {
- if (!SHEET_URL || syncRunning || !auth.currentUser) return;
+ if (!SHEET_URL || syncRunning || !auth.currentUser || !logsLoaded) return;
  syncRunning = true;
  try {
- let q = loadQueue();
+ let q = compactQueue(loadQueue()); saveQueue(q);
  while (q.length) {
- const item = q[0];
+ const item = freshItem(q[0]);
  let res;
+ const ac = new AbortController(); const tmo = setTimeout(() => ac.abort(), 30000);
  try {
  const idToken = await auth.currentUser.getIdToken();
- const r = await fetch(SHEET_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action: item.action, idToken: idToken, order: item.order }) });
+ const r = await fetch(SHEET_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action: item.action, idToken: idToken, order: item.order }), signal: ac.signal });
  res = await r.json();
- } catch (e) { res = { ok: false, error: e.message }; }
+ } catch (e) { res = { ok: false, error: e.name === "AbortError" ? "ei vastausta 30 s" : e.message }; }
+ clearTimeout(tmo);
  // Tulevan ajon poisto taulukosta: jos palvelin vastasi mutta riviä ei ollut, ei jäädä jumiin
  if (!res.ok && item.action === "delete" && item.soft && res.error !== undefined && !/fetch|network|load failed|yhteyt/i.test(String(res.error))) res = { ok: true };
  if (!res.ok) { showError("Taulukkoon tallennus epäonnistui (yritetään uudelleen): " + (res.error || "ei yhteyttä")); break; }
@@ -819,8 +836,10 @@ document.getElementById('btnLogin')?.addEventListener('click', async () => {
              unsubSnapshot = onSnapshot(collection(db, "taksitulot"), (snap) => {
                  console.log("✅ Firestore-data vastaanotettu, rivejä:", snap.docs.length);
                  currentLogs = snap.docs.map(d => ({id: d.id, ...d.data()}));
+                 logsLoaded = true;
                  renderTable();
                  syncDeferredRides();
+                 flushSheetQueue();
              }, (error) => {
                  console.error("❌ Firestore-virhe:", error);
                  showError("Tietokantavirhe: " + error.message);
