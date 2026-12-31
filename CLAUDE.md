@@ -5,8 +5,8 @@ Kommunikoi suomeksi. Rahasummat aina euroina (€). Älä koskaan syötä salasa
 HUOM: repo on julkinen (GitHub Pages). Älä kirjoita tänne taulukon/Driven tunnisteita, henkilötietoja tai salaisuuksia. Ne ovat käyttäjän muistissa / Apps Script -projektissa.
 
 ## Yleiskuva
-- PWA: `index.html` (versiotunniste `<div class="v-tag">V38.xx | Päivitetty: pp.kk.2026</div>`, nyt V38.58). Tausta Firestore.
-- Syöttää Google Sheetin "Taksi_palkat_2026_v11" container-bound Apps Scriptin (web-app) kautta. doPost ajaa DEPLOYATTUA versiota: uusi versio pitää ottaa käyttöön (Ota käyttöön → Hallinnoi käyttöönottoja → kynä → Uusi versio → Ota käyttöön). Nyt versio 61.
+- PWA: `index.html` (versiotunniste `<div class="v-tag">V38.xx | Päivitetty: pp.kk.2026</div>`, nyt V38.59). Tausta Firestore.
+- Syöttää Google Sheetin "Taksi_palkat_2026_v11" container-bound Apps Scriptin (web-app) kautta. doPost ajaa DEPLOYATTUA versiota: uusi versio pitää ottaa käyttöön (Ota käyttöön → Hallinnoi käyttöönottoja → kynä → Uusi versio → Ota käyttöön). Nyt versio 62.
 - Taulukon kuukausivälilehdet (esim. MARRAS): otsikkorivi 5, data riviltä 6; KASSA-vuororivi (Selite sarakkeessa G); N=Aloitus km, O=Lopetus km, P=Ajettu km (kaava).
 - Käyttäjä: taksinkuljettaja, AJarmo Oy / Taksipalvelu Simonen Oy. Kuljetuspalvelut vain AJarmo Oy:n kautta; purjehdus, vakuutus ja ajotoiminta pidetään erillään.
 
@@ -15,6 +15,10 @@ HUOM: repo on julkinen (GitHub Pages). Älä kirjoita tänne taulukon/Driven tun
 - Varmistus (V38.49): `syncDeferredRides` lähettää lisäksi kaikki eilisen ja tämän päivän jo alkaneet ajot taulukkoon, jos laite ei ole niitä vielä lähettänyt tai ne ovat muuttuneet (`kk_sheet_synced`: id → hash). Näin ajo ei jää pois, vaikka odotus olisi ollut toisen laitteen muistissa. Upsert on idempotentti (id).
 - V38.58: `flushSheetQueue` hakee jokaisen jonoalkion tiedot lähetyshetkellä Firestoren nykytilasta (`freshItem`): poistettu ajo lähtee soft-deletenä, tuleva ajo soft-deletenä, muuten upsert uusimmilla tiedoilla (`sheetOrder`, mitätöity → hinta 0). Jono tiivistetään (`compactQueue`, viimeisin per id), lähetyksellä 30 s aikakatkaisu, ja jonoa puretaan vasta kun Firestore-data on ladattu (`logsLoaded`). Syy: toisen laitteen tai vanhan jonon alkiot palauttivat poistettuja rivejä ja kumosivat uudempia muokkauksia. Älä kirjoita ajorivejä taulukkoon käsin ilman Tilaus-ID:tä (sarake W), koska synkka ei tunnista niitä ja niistä tulee tuplia.
 
+
+## Vuodenvaihde (31.12.2026)
+- Apps Script v62: `TABS` sisältää vuodet 2026 ("TAMMI"…) ja 2027 ("TAMMI 2027"…), indeksi = (vuosi − YEAR) × 12 + kuukausi − 1. Käytä aina `tabAt_(vuosi, kuukausi)` / `thisTab_()`, ei `TABS[kk - 1]`. Vuodeksi 2028: luo välilehdet "TAMMI 2028"… ja lisää 2028 listaan `[2027]`. `findById_` lukee uusimmasta kuukaudesta taaksepäin (`lastTabIx_`). `vuorotMerkitse_` vertaa myös vuotta.
+- V38.59: `prices`-kutsu lähettää myös vuoden; viestin päivämäärä ilman vuotta tulkitaan lähimmäksi (`guessYear`); laskuliitteen oletusväli alkaa tammi–maaliskuussa edellisen vuoden marraskuusta.
 
 ## Ajopäiväkirja (index.html)
 - Funktiot: `printLogbook(perRide, opts)`, `saveLogbookPdf`, `saveLogbooksFromModal` (#printDate, #printCar, #printMsg), `scriptCall`, `fetchDayShifts`, km-toiminto `openKmModal`/`saveKm`/`kmLoadDay`.
